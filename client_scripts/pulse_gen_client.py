@@ -69,7 +69,9 @@ class PulseGenClient:
             case _:
                 raise ValueError(f"Unsupported time unit: {units}")
         
-        ticks = int(time * ticks_per_unit)
+        # Round to the nearest tick (half up, like Math.round in the web GUI);
+        # int() alone truncates float errors such as 28.999999999999996 to 28
+        ticks = int(time * ticks_per_unit + 0.5)
         
         print(f"Converting {time} {units} to ticks: {ticks} ticks at {clock_freq_hz} Hz. Quantization error: {time - self.ticks_to_time(ticks, units)} {units}")
             

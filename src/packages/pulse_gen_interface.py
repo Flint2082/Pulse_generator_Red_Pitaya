@@ -73,7 +73,9 @@ class PulseGenInterface:
         self.fpga.write_register("reset", 0)
     
     def time_to_ticks(self, time_sec):
-        return int(time_sec * self.fpga_clock_freq_Hz)
+        # Round to the nearest tick (half up, like Math.round in the web GUI);
+        # int() alone truncates float errors such as 28.999999999999996 to 28
+        return int(time_sec * self.fpga_clock_freq_Hz + 0.5)
     
     def ticks_to_time(self, ticks):
         return ticks / self.fpga_clock_freq_Hz
