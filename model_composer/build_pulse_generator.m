@@ -1,20 +1,21 @@
 function build_pulse_generator(n_pulses)
-%BUILD_PULSE_GENERATOR Regenerate the out_1..out_3 pulse subsystems for N pulses per output.
+%BUILD_PULSE_GENERATOR Regenerate the out_1..out_3 pulse subsystems with N pulses each.
 %
-%   build_pulse_generator(64)
+%   build_pulse_generator(64)           64 pulses on every output
+%   build_pulse_generator([64 32 16])   64 on out_1, 32 on out_2, 16 on out_3
 %
 %   Each output is a subsystem out_<k> with one input (counter) and one
-%   output (pulse signal). Inside are n_pulses start/stop software registers
-%   and the pulse logic. Only the inside of these subsystems is rebuilt;
-%   nothing else in pulse_generator.slx is touched.
+%   output (pulse signal). Inside are n_pulses(k) start/stop software
+%   registers and the pulse logic. Only the inside of these subsystems is
+%   rebuilt; nothing else in pulse_generator.slx is touched.
 %
 %   CASPER names registers after their path, so out_<k>/start_<p> appears in
 %   the .fpg file as out_<k>_start_<p>, the same name the Python code uses.
 %
 %   The logic is: per pulse (counter >= start) AND (counter < stop), followed
 %   by a two-level OR tree. Every block has latency 1, so the output lags the
-%   counter by 4 clocks for any n_pulses and pulse timing does not shift when
-%   n_pulses changes.
+%   counter by 4 clocks for any n_pulses: pulse timing does not shift when
+%   n_pulses changes, and outputs with different counts stay in sync.
 %
 %   First run only: the old layout (pulse_logic_<k> referenced subsystems with
 %   the registers at the top level) is replaced by the out_<k> subsystems,
@@ -22,12 +23,16 @@ function build_pulse_generator(n_pulses)
 %
 %   Run with the CASPER toolflow on the MATLAB path (after startsg). Save or
 %   close the model first. Afterwards, compile the bitstream as usual; the
-%   Python side reads the pulse count from the new .fpg file.
+%   Python side reads the pulse count of each output from the new .fpg file.
 
 top = 'pulse_generator';
 n_outputs = 3;
 
-assert(n_pulses >= 2 && n_pulses == round(n_pulses), 'n_pulses must be an integer >= 2');
+if isscalar(n_pulses)
+    n_pulses = repmat(n_pulses, 1, n_outputs);
+end
+assert(numel(n_pulses) == n_outputs, 'Give one pulse count, or one per output (%d values)', n_outputs);
+assert(all(n_pulses >= 2 & n_pulses == round(n_pulses)), 'Pulse counts must be integers >= 2');
 
 % Work in this folder so the model is found by name
 prev_dir = cd(fileparts(mfilename('fullpath')));
@@ -43,11 +48,12 @@ for k = 1:n_outputs
     if getSimulinkBlockHandle(blk) == -1
         migrate_output(top, k);
     end
-    build_output(blk, n_pulses);
+    build_output(blk, n_pulses(k));
 end
 save_system(top);
 
-fprintf('Done: %d pulses per output, %d pulse registers in total.\n', n_pulses, 2*n_pulses*n_outputs);
+fprintf('Done: %s pulses on out_1..out_%d, %d pulse registers in total.\n', ...
+        mat2str(n_pulses), n_outputs, 2*sum(n_pulses));
 end
 
 

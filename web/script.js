@@ -57,9 +57,12 @@ async function getSystemInfo() {
         (data.fpga_clock_freq / 1e6).toFixed(0) + ' MHz';
 
     document.getElementById('numOutputs').textContent = data.num_outputs;
-    document.getElementById('maxPulses').textContent = data.max_pulses_per_output;
+
+    // Available pulses per output: [output 1, output 2, ...]
+    window._maxPulses = data.max_pulses_per_output;
 
     updateInputLimits(data);
+    renderPulseUsage();
 
     return data;
 }
@@ -99,7 +102,10 @@ async function  getPulseData() {
         document.getElementById('period').textContent =
             `${periodTicks} ticks`;
     }
-    
+
+    window._pulseData = data.pulse_data;
+    renderPulseUsage();
+
     return data.pulse_data;
 }
 
@@ -118,7 +124,50 @@ async function getCycleCount() {
 
 function updateInputLimits(systemInfo) {
     document.getElementById('outputIdx').max = systemInfo.num_outputs;
-    document.getElementById('pulseIdx').max = systemInfo.max_pulses_per_output - 1;
+    updatePulseIdxLimit();
+}
+
+// Limit the pulse index input to the pulses available on the selected output
+function updatePulseIdxLimit() {
+    const maxPulses = window._maxPulses;
+    if (!maxPulses) return;
+
+    const outputIdx = parseInt(document.getElementById('outputIdx').value);
+    const available = maxPulses[outputIdx - 1] ?? Math.max(...maxPulses);
+
+    document.getElementById('pulseIdx').max = available - 1;
+}
+
+document.getElementById('outputIdx').addEventListener('input', updatePulseIdxLimit);
+
+// Show "used / available" pulses for each output.
+// A pulse slot counts as used when its start or stop is non-zero (as in get_pulse_data).
+function renderPulseUsage() {
+    const maxPulses = window._maxPulses;
+    if (!maxPulses) return;
+
+    const pulseData = window._pulseData || {};
+    const container = document.getElementById('pulseUsage');
+    container.innerHTML = '';
+
+    maxPulses.forEach((available, i) => {
+        const used = (pulseData[i + 1] || []).length;
+
+        const row = document.createElement('div');
+        row.className = 'output-row';
+
+        const label = document.createElement('span');
+        label.className = 'label';
+        label.textContent = `Pulses output ${i + 1}`;
+
+        const value = document.createElement('span');
+        value.className = 'value';
+        value.style.whiteSpace = 'nowrap';
+        value.textContent = `${used} / ${available}`;
+
+        row.append(label, value);
+        container.append(row);
+    });
 }
 
 function formatTime(seconds) {
@@ -790,10 +839,6 @@ async function setPulse() {
         document.getElementById('numOutputs').textContent
     );
 
-    const maxPulses = parseInt(
-        document.getElementById('maxPulses').textContent
-    );
-
     const periodTicks = window._plotPeriodTicks;
 
     const clockHz = window._clockFrequencyHz;
@@ -856,12 +901,14 @@ async function setPulse() {
         );
     }
 
+    const maxPulses = window._maxPulses[output_idx - 1];
+
     if (
         pulse_idx < 0 ||
         pulse_idx >= maxPulses
     ) {
         return alert(
-            `Pulse index must be 0-${maxPulses - 1}`
+            `Pulse index for output ${output_idx} must be 0-${maxPulses - 1}`
         );
     }
 

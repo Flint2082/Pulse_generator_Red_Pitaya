@@ -12,7 +12,7 @@ class PulseGenInterface:
             key=os.path.getmtime
         )
  
-        # Constants (MAX_PULSES_PER_OUTPUT is read from the register map below)
+        # Constants (MAX_PULSES_PER_OUTPUT, {output_idx: count}, is read from the register map below)
         self.NUM_OUTPUTS = 3
         
         self.BITSTREAM_PATH = os.path.join(base_dir, "root", "top.bit.bin")
@@ -29,16 +29,16 @@ class PulseGenInterface:
             print(f"INFO: Failed to upload FPGA program: {e}")
             raise
         
-    # Number of start/stop register pairs per output in the loaded design
+    # Number of start/stop register pairs of each output in the loaded design, as {output_idx: count}
     # (set in Simulink by model_composer/build_pulse_generator.m)
     def count_pulse_registers(self):
-        counts = []
+        counts = {}
         for output_idx in range(1, self.NUM_OUTPUTS + 1):
             starts = [name for name in self.fpga.register_map if re.fullmatch(rf"out_{output_idx}_start_\d+", name)]
-            counts.append(len(starts))
-        if min(counts) == 0:
-            raise ValueError("No pulse registers (out_<k>_start_<p>) found in register map")
-        return min(counts)
+            if not starts:
+                raise ValueError(f"No pulse registers (out_{output_idx}_start_<p>) found in register map")
+            counts[output_idx] = len(starts)
+        return counts
 
     def load_bitstream(self):
         result = self.fpga.load_bitstream()
@@ -106,12 +106,12 @@ class PulseGenInterface:
         # Validate inputs
         if stop < start:
             raise ValueError("Stop time must be greater than start time")
-        if pulse_idx >= self.MAX_PULSES_PER_OUTPUT:
-            raise ValueError(f"Pulse index must be less than {self.MAX_PULSES_PER_OUTPUT}")
         if output_idx > self.NUM_OUTPUTS:
             raise ValueError(f"Output index must be no greater than {self.NUM_OUTPUTS}")
-        if output_idx == 0:
-            raise ValueError("Output index cannot be 0, as the lowest output is 1")
+        if output_idx < 1:
+            raise ValueError("Output index must be at least 1, as the lowest output is 1")
+        if pulse_idx >= self.MAX_PULSES_PER_OUTPUT[output_idx]:
+            raise ValueError(f"Pulse index of output {output_idx} must be less than {self.MAX_PULSES_PER_OUTPUT[output_idx]}")
         
         # Write to FPGA registers
         self.fpga.write_register(f"out_{output_idx}_start_{pulse_idx}", start)
@@ -164,7 +164,7 @@ class PulseGenInterface:
                 period = self.fpga.read_register("period")
                 pulse_data[0] = [(0, period)]
             else:
-                for pulse_idx in range(self.MAX_PULSES_PER_OUTPUT):
+                for pulse_idx in range(self.MAX_PULSES_PER_OUTPUT[output_idx]):
                     start = self.fpga.read_register(f"out_{output_idx}_start_{pulse_idx}")
                     stop = self.fpga.read_register(f"out_{output_idx}_stop_{pulse_idx}")
                     if start != 0 or stop != 0:
@@ -175,7 +175,7 @@ class PulseGenInterface:
         return pulse_data
 
     def clear_output(self, output_idx):
-        for pulse_idx in range(self.MAX_PULSES_PER_OUTPUT):
+        for pulse_idx in range(self.MAX_PULSES_PER_OUTPUT[output_idx]):
             self.set_pulse(output_idx, pulse_idx, 0, 0)
         print(f"INFO: Cleared output {output_idx}")
     

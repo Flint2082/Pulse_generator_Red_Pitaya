@@ -137,10 +137,8 @@
                         <span class="label">Outputs</span>
                         <span class="value" id="numOutputs">--</span>
                     </div>
-                    <div class="output-row">
-                        <span class="label">Max Pulses</span>
-                        <span class="value" id="maxPulses">--</span>
-                    </div>
+                    <!-- One row per output: pulses used / available, filled by renderPulseUsage() -->
+                    <div id="pulseUsage"></div>
                     <div class="output-row">
                         <span class="label">Period</span>
                         <span class="value" id="period">--</span>

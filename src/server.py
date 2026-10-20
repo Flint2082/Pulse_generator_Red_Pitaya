@@ -137,7 +137,11 @@ async def get_system_info():
             "fpg_file": Path(pulser().fpg_file).name,
             "fpga_clock_freq": pulser().fpga_clock_freq_Hz,
             "num_outputs": pulser().NUM_OUTPUTS,
-            "max_pulses_per_output": pulser().MAX_PULSES_PER_OUTPUT,
+            # List with one entry per output: [output 1, output 2, ...]
+            "max_pulses_per_output": [
+                pulser().MAX_PULSES_PER_OUTPUT[output_idx]
+                for output_idx in range(1, pulser().NUM_OUTPUTS + 1)
+            ],
         }
 
     except Exception as exc:
