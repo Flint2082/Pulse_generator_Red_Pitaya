@@ -349,9 +349,9 @@ async function uploadCSV() {
         pulseMap[out_idx].push([start, stop]);
     }
 
-    clearOutputs();
-
     try {
+        await clearOutputs();
+
         // 1. Set period FIRST
         if (period !== null) {
             await apiFetch('/set_period', {
@@ -381,7 +381,8 @@ async function uploadCSV() {
 
     } catch (err) {
         console.error('CSV upload failed:', err);
-        alert('Failed to apply CSV');
+        alert(`Failed to apply CSV: ${err.message}`);
+        await refresh();
     }
 }
 
@@ -786,19 +787,23 @@ async function setPeriod() {
     // SEND
     // ---------------------------------
 
-    await apiFetch('/set_period', {
+    try {
+        await apiFetch('/set_period', {
 
-        method: 'POST',
+            method: 'POST',
 
-        headers: {
-            'Content-Type': 'application/json'
-        },
+            headers: {
+                'Content-Type': 'application/json'
+            },
 
-        body: JSON.stringify({
-            period_length_ticks: ticks
-        })
+            body: JSON.stringify({
+                period_length_ticks: ticks
+            })
 
-    });
+        });
+    } catch (err) {
+        alert(`Period not set: ${err.message}`);
+    }
 
     await refresh();
 }
@@ -950,20 +955,24 @@ async function setPulse() {
     // SEND
     // ---------------------------------
 
-    await apiFetch('/set_pulse', {
-        method: 'POST',
+    try {
+        await apiFetch('/set_pulse', {
+            method: 'POST',
 
-        headers: {
-            'Content-Type': 'application/json'
-        },
+            headers: {
+                'Content-Type': 'application/json'
+            },
 
-        body: JSON.stringify({
-            output_idx,
-            pulse_idx,
-            start,
-            stop
-        })
-    });
+            body: JSON.stringify({
+                output_idx,
+                pulse_idx,
+                start,
+                stop
+            })
+        });
+    } catch (err) {
+        alert(`Pulse not set: ${err.message}`);
+    }
 
     await refreshPlot();
 }
