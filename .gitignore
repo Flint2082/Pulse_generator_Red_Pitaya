@@ -1,3 +1,21 @@
 # List of untracked files to ignore
 
-*/__pycache__/*
+.venv*
+*.pyc
+*__pycache__*
+
+# FPGA toolflow output (System Generator / CASPER), regenerated on every build
+SysgenFeatureReport.htm
+*_sysgen*.log
+model_composer/log.log
+# Simulink's build cache and backups, wherever a model is simulated or saved
+slprj/
+*.slxc
+*.slx.autosave
+*.slx.original
+model_composer/pulse_generator/*
+!model_composer/pulse_generator/outputs/
+# Only the .fpg built with bitstream/top.bit.bin is tracked, because the server
+# loads the newest one as its register map; tools/generate_and_push.sh
+# force-adds it and untracks the previous one.
+model_composer/pulse_generator/outputs/*.fpg

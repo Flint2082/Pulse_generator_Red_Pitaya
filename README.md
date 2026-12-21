@@ -103,5 +103,34 @@ Stop service:
 
 ```bash
 sudo systemctl stop pulsegen.service
-``` 
+```
+
+
+<br>
+
+# Changing the FPGA design
+The models in [`model_composer/`](model_composer) are built with the CASPER toolflow on Vivado / Model Composer under Linux. [`build_pulse_generator.m`](model_composer/build_pulse_generator.m) sets the number of pulses per output.
+
+### 1. Build and push the bitstream
+After implementation has finished, run this on the build machine, with the Vivado/Vitis settings sourced so `bootgen` is on the PATH:
+
+```bash
+./tools/generate_and_push.sh "feat: 64 pulses on every output"
+```
+
+The commit message is required. [`tools/generate_and_push.sh`](tools/generate_and_push.sh) converts `myproj.runs/impl_1/top.bit` to `bitstream/top.bit.bin` with Bootgen. It commits that file together with the newest `.fpg` register map from `model_composer/pulse_generator/outputs/` and the tracked `.slx` models it was built from, then pushes.
+
+Always commit those three together: the server loads the newest `.fpg` as the register map for the bitstream next to it. Only one `.fpg` is tracked, so the script untracks the previous one (it stays on disk, and in the git history). The script also warns when a model has unsaved Simulink changes, because only the saved version is committed. It lists any `.slx` that is not tracked yet; `git add` it once if the design uses it.
+
+Paths default to the repository the script is in. You can override them with the `PROJECT_DIR`, `TARGET_DIR`, `BITSTREAM_DIR`, `FPG_SEARCH_DIR` and `MODEL_DIR` environment variables.
+
+### 2. Update the Red Pitaya
+
+```bash
+cd /root/Pulse_generator_Red_Pitaya
+git pull
+sudo systemctl restart pulsegen.service
+```
+
+Then press **Reload Bitstream** in the GUI to program the FPGA with the new `bitstream/top.bit.bin`.
 
