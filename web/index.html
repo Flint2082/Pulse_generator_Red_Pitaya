@@ -8,10 +8,8 @@
 <!-- Link to external CSS for styling -->
 <link rel="stylesheet" href="styles.css">
 
-<!-- Load Plotly from CDN for plotting pulse trains -->
-<script src="plotly-3.4.0.min.js"></script>
-
 <!-- Link to external JavaScript for functionality -->
+<script src="plot.js" defer></script>
 <script src="script.js" defer></script>
 
 </head>
@@ -169,7 +167,17 @@
         <div class="panel">
             <div class="section">
                 <h2>Logs</h2>
-                <button onclick="toggleLogs()" id="logToggleBtn" style="margin-bottom: 10px">Pause</button>
+                <div class="log-toolbar">
+                    <!-- Which levels show; the counts are filled by updateLogCounts() -->
+                    <button class="log-level on" data-level="ERROR" title="Something is broken">Errors <span>0</span></button>
+                    <button class="log-level on" data-level="WARNING" title="Worth a look, such as a refused change">Warnings <span>0</span></button>
+                    <button class="log-level on" data-level="INFO" title="What happened: runs, pulses, bitstreams">Events <span>0</span></button>
+                    <button class="log-level" data-level="DEBUG" title="Start-up particulars and other details">Details <span>0</span></button>
+                    <label class="log-follow" title="Keep the newest line in view">
+                        <input type="checkbox" id="logFollow" onchange="scrollLogToEnd()" checked> Follow
+                    </label>
+                    <button onclick="clearLogs()" title="Empty this view; the server keeps its log">Clear</button>
+                </div>
                 <div id="logPanel" class="log-panel"></div>
             </div>
         </div>
@@ -178,8 +186,20 @@
 
 
     <!-- BOTTOM PLOT -->
-    <div class="plot-panel">
-        <div id="pulsePlot"></div>
+    <div id="plotPanel" class="plot-panel whole">
+        <div class="plot-head">
+            <h2>Pulses</h2>
+            <span class="plot-help">Wheel to move, Ctrl + wheel to zoom, drag to zoom to a span, double-click for the whole period</span>
+            <span id="timeRange"></span>
+            <button onclick="showWholePeriod()">Whole period</button>
+        </div>
+        <div class="plot-area">
+            <canvas id="pulseCanvas" role="img" aria-label="The pulses of each output over one period"></canvas>
+            <div id="plotTip" class="plot-tip" hidden></div>
+        </div>
+        <div id="timeTrack" class="time-track" title="The whole period. Drag the box to move through it, or click to jump">
+            <div id="timeThumb" class="time-thumb"></div>
+        </div>
     </div>
 
 </div>

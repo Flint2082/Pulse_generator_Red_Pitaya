@@ -3,6 +3,10 @@ import os
 import mmap
 import struct
 
+from packages.event_log import source
+
+log = source("FPGA")
+
 # Base address (must be page-aligned!)
 BASE_ADDR = 0x40000000 # TODO: make this automatically determined based on the .fpg file
 PAGE_SIZE = mmap.PAGESIZE
@@ -27,13 +31,17 @@ class FPGAInterface:
         with open("/dev/mem", "r+b") as f:
             mem = mmap.mmap(f.fileno(), map_size, offset=self.base_addr)
         old = getattr(self, "mem", None)
-        self.mem = mem
-        self.map_size = map_size
         if old is not None:
+            self.words.release()     # a map with a view on it cannot be closed
             old.close()
+        self.mem = mem
+        # The same memory as 32-bit words in the CPU's byte order (little-endian on the
+        # Red Pitaya, like the registers): several times faster than slices of mem
+        self.words = memoryview(mem).cast("I")
+        self.map_size = map_size
 
     def load_bitstream(self):
-        print(f"INFO: Loading bitstream from {self.BITSTREAM_PATH}...")
+        log.debug("Loading %s", self.BITSTREAM_PATH)
         try:
             result = subprocess.run(
                 ["/opt/redpitaya/bin/fpgautil", "-b", self.BITSTREAM_PATH],
@@ -42,17 +50,13 @@ class FPGAInterface:
                 text=True,
                 timeout=10
             )
-
-            if result.returncode != 0:
-                print(f"ERROR: Failed to load bitstream: {result.stderr}")
-                return {"status": "error", "stderr": result.stderr}
-            print(f"INFO: Bitstream loaded successfully: {result.stdout}")
+            log.debug("fpgautil: %s", " ".join(result.stdout.replace("\0", "").split()))
             return {"status": "success", "stdout": result.stdout}
 
+        except subprocess.CalledProcessError as e:
+            return {"status": "error", "message": (e.stderr or e.stdout or str(e)).strip()}
         except Exception as e:
-            print(f"ERROR: Failed to load bitstream: {e}")
-            return {"status": "error","message": str(e)} 
-            
+            return {"status": "error", "message": str(e)}
 
     def test_fpga_interface(self, test_register):
         try:
@@ -62,7 +66,7 @@ class FPGAInterface:
             self.write_register(test_register, test_value)  # Write the original value back
             return True
         except Exception as e:
-            print(f"Test failed: {e}")
+            log.warning("Test write to the FPGA failed: %s", e)
             return False
     
     # Parse the .fpg file to get register names, offsets and sizes in bytes (a
@@ -91,7 +95,7 @@ class FPGAInterface:
             self._map(end)
             return True
         except Exception as e:
-            print(f"Error loading register map: {e}")
+            log.error("Could not read the register map: %s", e)
             return False
     
     # Parse the .fpg file to get the FPGA clock frequency from the metadata
@@ -106,7 +110,7 @@ class FPGAInterface:
                             return int(data[4].strip()) * 1e6  # Convert MHz to Hz
             raise ValueError("Clock frequency not found in register map file")
         except Exception as e:
-            print(f"Error getting clock frequency: {e}")
+            log.error("Could not read the clock frequency: %s", e)
             return None
             
     def show_register_map(self):
@@ -147,18 +151,19 @@ class FPGAInterface:
     def write_words(self, name, values, offset=0):
         """Write 32-bit words to name starting at word offset, then read them all
         back and raise if any differs."""
-        loc = self._word_range(name, offset, len(values))
-        for i, value in enumerate(values):
-            self.mem[loc + 4*i:loc + 4*i + 4] = struct.pack("<I", value)
+        words = self.words
+        first = self._word_range(name, offset, len(values)) // 4
+        for i, value in enumerate(values, first):
+            words[i] = value
         read_back = self.read_words(name, len(values), offset)
-        for i, (want, got) in enumerate(zip(values, read_back)):
-            if want != got:
-                raise ValueError(f"Word {offset + i} of {name} was not written correctly: wrote {want}, read back {got}")
+        if read_back != list(values):
+            i, want, got = next((i, want, got) for i, (want, got) in enumerate(zip(values, read_back)) if want != got)
+            raise ValueError(f"Word {offset + i} of {name} was not written correctly: wrote {want}, read back {got}")
 
     def read_words(self, name, count=None, offset=0):
         if count is None:
             count = self.register_sizes.get(name, 4) // 4 - offset
-        loc = self._word_range(name, offset, count)
-        return [struct.unpack("<I", self.mem[loc + 4*i:loc + 4*i + 4])[0] for i in range(count)]
+        first = self._word_range(name, offset, count) // 4
+        return self.words[first:first + count].tolist()     # reads word by word
 
     

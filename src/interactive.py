@@ -3,7 +3,10 @@ import sys
 import os
 
 # import casperfpga.casperfpga as casperfpga
-from packages.pulse_gen_interface import PulseGenInterface 
+from packages import event_log
+from packages.pulse_gen_interface import PulseGenInterface
+
+event_log.to_console()
 
 pulseGen = PulseGenInterface()
 

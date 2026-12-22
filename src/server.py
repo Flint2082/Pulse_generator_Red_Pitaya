@@ -1,7 +1,5 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
-import logging
-import subprocess
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,7 +7,8 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from packages.pulse_gen_interface import PulseGenInterface
+from packages import event_log
+from packages.pulse_gen_interface import PulseGenInterface, Refused
 
 
 # =========================================================
@@ -18,7 +17,10 @@ from packages.pulse_gen_interface import PulseGenInterface
 
 WEB_DIR = Path(__file__).parent.parent / "web"
 
-logger = logging.getLogger(__name__)
+log = event_log.source("SYSTEM")
+event_lines = event_log.EventLog()
+event_lines.attach()
+event_log.to_console()
 
 
 # =========================================================
@@ -51,7 +53,10 @@ class PulseTrainConfig(BaseModel):
 # =========================================================
 
 def handle_error(message: str, exc: Exception) -> None:
-    logger.exception(message)
+    if isinstance(exc, Refused):
+        log.warning("%s: %s", message, exc)
+    else:
+        log.error("%s: %s", message, exc, exc_info=exc)      # the traceback goes to the journal
     raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -75,13 +80,13 @@ async def lifespan(app: FastAPI):
 
     app.state.pulser = PulseGenInterface()
 
-    logger.info("Pulse generator initialized")
+    log.info("Server started")
 
     yield
 
     app.state.pulser.stop()
 
-    logger.info("Pulse generator stopped")
+    log.info("Server stopped")
 
 
 app = FastAPI(lifespan=lifespan)
@@ -105,18 +110,15 @@ app.add_middleware(
 
 @app.get("/api/get_logs")
 async def get_logs():
-    try:
-        result = subprocess.check_output(
-            ["journalctl", "-n", "50", "--no-pager"],
-            text=True
-        )
+    """The log as text lines, for scripts."""
+    return {"logs": event_lines.text()}
 
-        return {
-            "logs": result.splitlines()
-        }
 
-    except Exception as exc:
-        handle_error("Failed to read logs", exc)
+@app.get("/api/get_log_lines")
+async def get_log_lines(after: int = 0, run: str = ""):
+    """The log lines after number `after`, for the GUI. Numbers count from 1 in each
+    run of the server; a page that knows an earlier run gets all lines."""
+    return {"run": event_lines.run, "lines": event_lines.since(after if run == event_lines.run else 0)}
 
 
 @app.get("/api/get_status")
@@ -265,6 +267,7 @@ async def set_cycle_limit(config: MaxCyclesConfig):
     try:
         pulser().set_cycle_limit_enable(config.enabled)
         pulser().set_max_cycles(config.max_cycles)
+        log.info("Cycle limit %s", f"set to {config.max_cycles} cycles" if config.enabled else "off")
 
         return success(
             "cycle limit updated",
@@ -315,8 +318,18 @@ async def set_pulse_train(config: PulseTrainConfig):
 # STATIC WEB UI
 # =========================================================
 
+class WebFiles(StaticFiles):
+    """Have the browser check for a newer version of a file before using its copy, so an
+    update of the GUI shows up on the next load."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 app.mount(
     "/",
-    StaticFiles(directory=WEB_DIR, html=True),
+    WebFiles(directory=WEB_DIR, html=True),
     name="web"
 )

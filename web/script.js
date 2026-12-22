@@ -38,13 +38,18 @@ async function apiFetch(path, options = {}) {
 // DATA FETCHING
 // ==========================
 
+// Fetch the log lines this page does not have yet
 async function getLogs() {
-    const data = await apiFetch('/get_logs');
-    lastLogs = data.logs;
+    const data = await apiFetch(`/get_log_lines?after=${lastLogNumber}&run=${logRun}`);
 
-    if (!logsPaused) {
-        updateLogPanel(lastLogs);
+    // After a restart of the server the numbers start at 1 again
+    if (data.run !== logRun) {
+        logRun = data.run;
+        lastLogNumber = 0;
     }
+
+    addLogLines(data.lines);
+    lastLogNumber = data.lines.at(-1)?.n ?? lastLogNumber;
 }
 
 async function getSystemInfo() {
@@ -429,44 +434,85 @@ async function downloadCSV() {
 // LOG PANEL
 // ==========================
 
-let logsPaused = false;
-let lastLogs = [];
+const MAX_LOG_LINES = 1000;
 
-function updateLogPanel(logs) {
+let logRun = '';           // which run of the server the numbers below belong to
+let lastLogNumber = 0;     // number of the newest line on this page
+
+// lines: [{ age, level, source, message }], age in seconds. The time shown is this
+// computer's: the Red Pitaya's own clock can be days off.
+function addLogLines(lines) {
+    if (!lines.length) return;
+
     const panel = document.getElementById('logPanel');
 
-    panel.innerHTML = '';
+    lines.forEach(({ age, level, source, message }) => {
+        const time = new Date(Date.now() - age * 1000);
 
-    logs.forEach(line => {
-        const div = document.createElement('div');
-        div.classList.add('log-line');
+        const row = document.createElement('div');
+        row.className = `log-line log-${level.toLowerCase()}`;
+        row.title = time.toLocaleString();
 
-        if (line.includes('ERROR')) {
-            div.classList.add('log-error');
-        } else if (!line.includes('INFO') && !line.includes('DEBUG')) {
-            div.classList.add('log-warn');
-        } else if (line.includes('DEBUG')) {
-            div.classList.add('log-debug');
-        } else {
-            div.classList.add('log-info');
-        }
+        const important = level === 'ERROR' || level === 'WARNING';
 
-        div.textContent = line;
-        panel.appendChild(div);
+        [
+            ['log-time', time.toLocaleTimeString('en-GB')],
+            ['log-source', source],
+            ['log-message', important ? `${level}: ${message}` : message]
+        ].forEach(([className, text]) => {
+            const cell = document.createElement('span');
+            cell.className = className;
+            cell.textContent = text;
+            row.append(cell);
+        });
+
+        panel.append(row);
     });
 
+    while (panel.childElementCount > MAX_LOG_LINES) panel.firstElementChild.remove();
+
+    updateLogCounts();
+
+    scrollLogToEnd();
 }
 
-function toggleLogs() {
-    logsPaused = !logsPaused;
+// With Follow ticked the newest line is kept in view; without it the view stays
+// where it is, and new lines are added below
+function scrollLogToEnd() {
+    if (!document.getElementById('logFollow').checked) return;
 
-    const btn = document.getElementById('logToggleBtn');
-    btn.textContent = logsPaused ? 'Resume' : 'Pause';
+    const panel = document.getElementById('logPanel');
+    panel.scrollTop = panel.scrollHeight;
+}
 
-    // When resuming, immediately refresh
-    if (!logsPaused) {
-        updateLogPanel(lastLogs);
-    }
+function updateLogCounts() {
+    document.querySelectorAll('.log-level').forEach(button => {
+        const level = button.dataset.level.toLowerCase();
+        button.querySelector('span').textContent =
+            document.querySelectorAll(`#logPanel .log-${level}`).length;
+    });
+}
+
+// The level buttons show and hide the lines of their level
+document.querySelectorAll('.log-level').forEach(button => {
+    const panel = document.getElementById('logPanel');
+
+    const apply = () => panel.classList.toggle(
+        `hide-${button.dataset.level}`, !button.classList.contains('on')
+    );
+
+    button.addEventListener('click', () => {
+        button.classList.toggle('on');
+        apply();
+        scrollLogToEnd();
+    });
+
+    apply();
+});
+
+function clearLogs() {
+    document.getElementById('logPanel').replaceChildren();
+    updateLogCounts();
 }
 
 
@@ -475,6 +521,11 @@ function toggleLogs() {
 // ==========================
 
 let logBusy = false;
+let serverLost = false;
+
+function pageLog(level, message) {
+    addLogLines([{ age: 0, level, source: 'PAGE', message }]);
+}
 
 async function safeGetLogs() {
     if (logBusy) return;
@@ -482,6 +533,16 @@ async function safeGetLogs() {
 
     try {
         await getLogs();
+
+        if (serverLost) {
+            serverLost = false;
+            pageLog('INFO', 'The server answers again');
+        }
+    } catch (err) {
+        if (!serverLost) {
+            serverLost = true;
+            pageLog('WARNING', `No answer from the server (${err.message})`);
+        }
     } finally {
         logBusy = false;
     }
@@ -512,169 +573,18 @@ async function refreshPlot() {
 
     plotRefreshing = true;
 
-    const plotDiv = document.getElementById('pulsePlot');
-    plotDiv.style.opacity = 0.6;
-
     try {
         const systemInfo = await getSystemInfo();
         const pulseData = await getPulseData();
 
-        plotPulseTrain(pulseData, systemInfo.fpga_clock_freq);
+        showPulses(pulseData, systemInfo.fpga_clock_freq, systemInfo.num_outputs);
 
     } catch (err) {
         console.error('Plot refresh failed:', err);
     } finally {
-        plotDiv.style.opacity = 1;
         plotRefreshing = false;
     }
 }
-
-const plotDiv = document.getElementById('pulsePlot');
-
-const resizeObserver = new ResizeObserver(() => {
-    Plotly.Plots.resize(plotDiv);
-});
-
-resizeObserver.observe(plotDiv);
-
-// ==========================
-// PLOTTING
-// ==========================
-
-function plotPulseTrain(pulseData, clockSpeedHz) {
-    if (!pulseData || !pulseData[0] || !pulseData[0][0]) {
-        console.warn('Invalid pulse data');
-        return;
-    }
-
-    const AMPLITUDE = 0.25;
-    const LABEL_OFFSET = 0.12;
-
-    const traces = [];
-    const annotations = [];
-
-    const period_ticks = pulseData[0][0][1];
-    const period = period_ticks / clockSpeedHz;
-
-    for (const [outputIdx, pulses] of Object.entries(pulseData)) {
-        if (outputIdx == 0) continue;
-
-        const numericOutput = Number(outputIdx);
-
-        const x = [0];
-        const y = [numericOutput - AMPLITUDE];
-
-        // sort pulses
-        pulses.sort((a, b) => a[0] - b[0]);
-
-        let prevTime = 0;
-
-        pulses.forEach(([start, stop]) => {
-            const tStart = start / clockSpeedHz;
-            const tStop = stop / clockSpeedHz;
-
-            // -------- LOW SEGMENT --------
-            if (tStart > prevTime) {
-                const mid = (prevTime + tStart) / 2;
-                const duration = tStart - prevTime;
-
-                annotations.push({
-                    x: mid,
-                    y: numericOutput - AMPLITUDE - LABEL_OFFSET,
-                    text: formatTime(duration),
-                    showarrow: false,
-                    font: { size: 12, color: 'black' }
-                });
-            }
-
-            // waveform: rising edge
-            x.push(tStart, tStart);
-            y.push(numericOutput - AMPLITUDE, numericOutput + AMPLITUDE);
-
-            // waveform: high
-            x.push(tStop);
-            y.push(numericOutput + AMPLITUDE);
-
-            // -------- HIGH SEGMENT --------
-            const midHigh = (tStart + tStop) / 2;
-            const highDuration = tStop - tStart;
-
-            annotations.push({
-                x: midHigh,
-                y: numericOutput + AMPLITUDE + LABEL_OFFSET,
-                text: formatTime(highDuration),
-                showarrow: false,
-                font: { size: 12, color: 'black' }
-            });
-
-            // falling edge
-            x.push(tStop);
-            y.push(numericOutput - AMPLITUDE);
-
-            prevTime = tStop;
-        });
-
-        // -------- FINAL LOW SEGMENT --------
-        if (prevTime < period) {
-            const mid = (prevTime + period) / 2;
-            const duration = period - prevTime;
-
-            annotations.push({
-                x: mid,
-                y: numericOutput - AMPLITUDE - LABEL_OFFSET,
-                text: formatTime(duration),
-                showarrow: false,
-                font: { size: 12, color: 'black' }
-            });
-        }
-
-        // extend waveform to full period
-        x.push(period);
-        y.push(numericOutput - AMPLITUDE);
-
-        traces.push({
-            x,
-            y,
-            mode: 'lines',
-            line: { width: 2, shape: 'hv' },
-            name: `Output ${outputIdx}`,
-            hovertemplate:
-                'Output: ' + numericOutput +
-                '<br>Time: %{x}s' +
-                '<extra></extra>'
-        });
-    }
-
-    const numOutputs = Object.keys(pulseData).length - 1;
-
-    const layout = {
-        autosize: true,
-        paper_bgcolor: '#d4d4d4',
-        plot_bgcolor: '#f0f0f0',
-
-        xaxis: {
-            title: 'Time (s)',
-            range: [0, period]
-        },
-
-        yaxis: {
-            title: 'Output',
-            fixedrange: true,
-            range: [0.5, numOutputs + 0.5],
-            dtick: 1
-        },
-
-        margin: { t: 30, r: 40, b: 40, l: 40 },
-        showlegend: false,
-
-        annotations: annotations   
-    };
-
-    Plotly.react('pulsePlot', traces, layout);
-
-    window._plotPeriod = period;
-}
-
 
 // ==========================
 // CONTROL ACTIONS
