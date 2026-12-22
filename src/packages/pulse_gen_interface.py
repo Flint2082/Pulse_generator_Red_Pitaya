@@ -351,8 +351,16 @@ class PulseGenInterface:
         if info >> 24 != TABLE_FORMAT:
             raise RuntimeError(f"The FPGA is not running the pulse table bitstream (pulse_table_info reads "
                                f"{info:#010x}); load the bitstream first")
-        self._slots = self._read_tables()
+        # The last entry of a table is always the end marker, unless it was never written:
+        # a fresh bitstream comes up with zeros on the board, which the FPGA would play as
+        # a 1-tick pulse at the start of every period. Empty such tables.
+        fresh = any(self.fpga.read_words(f"out_{output_idx}_start", 1, words - 1) != [TABLE_END]
+                    for output_idx, words in self._table_words.items())
+        if not fresh:
+            self._slots = self._read_tables()
         self._table_ready = True
+        if fresh and self.fpga.read_register("is_running") == 0:
+            self._commit(self._slots)
 
     def _read_tables(self):
         """The pulses in the tables, as {output_idx: [(start, stop), ...]} (as
